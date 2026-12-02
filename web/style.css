@@ -863,7 +863,7 @@ h1{margin:0;font-size:20px;letter-spacing:-.03em;line-height:1.2}
 .convhead .mpick{font:inherit;font-size:11px;font-weight:500;color:var(--ink-2);background:var(--soft);border:1px solid var(--hair);border-radius:999px;padding:2px 8px;white-space:nowrap;cursor:pointer;flex:none;display:inline-flex;align-items:center;gap:4px}
 .convhead .mpick:hover{border-color:var(--accent);color:var(--ink)}
 .mcar{font-size:9px;opacity:.6}
-.mmenu{position:fixed;z-index:80;width:210px;padding:8px;border-radius:14px;box-shadow:var(--shadow);background:var(--glass-2);display:flex;flex-direction:column}
+.mmenu{position:fixed;z-index:80;width:210px;max-height:calc(100vh - 90px);overflow:auto;padding:8px;border-radius:14px;box-shadow:var(--shadow);background:var(--glass-2);display:flex;flex-direction:column}
 .mmh{font:600 10.5px/1 var(--font);letter-spacing:.08em;text-transform:uppercase;color:var(--ink-3);padding:8px 8px 4px}
 .mmi{font:inherit;font-size:13px;text-align:left;background:transparent;border:0;border-radius:8px;padding:6px 8px;cursor:pointer;color:var(--ink)}
 .mmi:hover{background:var(--soft)}.mmi.on{background:var(--accent-soft);color:var(--accent);font-weight:600}
@@ -871,3 +871,5 @@ h1{margin:0;font-size:20px;letter-spacing:-.03em;line-height:1.2}
 .mmn{margin:6px 8px 2px;font-size:11px;color:var(--ink-3)}
 .convhead .l{flex:1 1 90px;min-width:90px}
 .convhead .hr{gap:5px;flex:0 1 auto;min-width:0}
+.convhead .mpick.oa{background:#10a37f1a;border-color:#10a37f55;color:#0b7a5f}
+.mmi.mcont{margin-top:4px;border-top:1px solid var(--hair);border-radius:0 0 8px 8px;color:var(--accent);font-weight:600}

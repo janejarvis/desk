@@ -619,11 +619,23 @@ const routes = {
   "POST /api/askcancel": (b) => askCancel(b.run),
   "POST /api/addask": (b) => (addAsk(b.project, b.session, b), { ok: true }),
   "POST /api/stop": (b) => ({ stopped: runner.stop(b.session) }),
+  // Continue a chat on the other AI (2 Dec 2026): the two can't read each other's conversations, so a new chat on the
+  // same track and folder starts with a handover: the last messages, this chat's open cards and the brief.
+  "POST /api/continue": (b) => {
+    const p = load(b.project), s = p.sessions.find((x) => x.id === b.session); if (!s) throw Object.assign(new Error("That chat isn't on the Desk."), { user: true });
+    const engine = b.engine === "openai" ? "openai" : "claude", tr = p.tracks.find((t) => t.id === s.track)?.name || s.track;
+    const base = s.name.replace(/ \((OpenAI|Claude)\)$/, ""), name = `${base} (${engine === "openai" ? "OpenAI" : "Claude"})`.slice(0, 40);
+    const n = run("session.add", p.id, { id: randomUUID(), track: s.track, name, cwd: expand(s.cwd), started: false, engine: engine === "openai" ? "openai" : undefined });
+    const msgs = s.started === false ? [] : convo(s), recent = msgs.slice(-8).map((m) => `${m.who === "me" ? ME : "The chat"}: ${String(m.text).replace(/\s+/g, " ").slice(0, 600)}`).join("\n");
+    const cards = p.todos.filter((t) => t.status !== "done" && (t.session === s.id || (s.previousIds || []).includes(t.session))).map((t) => `- [${t.id}] ${t.title} (${t.status}${t.due ? `, due ${t.due}${t.at ? " " + t.at : ""}` : ""})`).join("\n");
+    sendTo(p.id, n.id, `[Handed over on the Desk by the ${s.name} chat (${tr})] ${ME} moved this work here from the ${s.engine === "openai" ? "OpenAI" : "Claude"} chat "${s.name}", so you carry on from where it was.${p.brief ? ` The project's brief: ${tilde(expand(p.brief))}.` : ""}\n\nIts open cards:\n${cards || "- none"}\n\nIts last messages:\n${recent || "(none)"}\n\nRead what you need (desk status, the brief), then tell ${ME} in a few lines where things stand and what you'll do next.`, { auto: true });
+    return n;
+  },
   "POST /api/session": (b) => {
     const p = load(b.project);
     const cwd = expand(String(b.cwd || "").trim() || p.folder);
     if (!existsSync(cwd)) throw Object.assign(new Error(`There's no folder ${tilde(cwd)}.`), { user: true });
-    return run("session.add", b.project, { id: randomUUID(), track: b.track, name: b.name, cwd, started: false });
+    return run("session.add", b.project, { id: randomUUID(), track: b.track, name: b.name, cwd, started: false, engine: b.engine === "openai" ? "openai" : undefined });
   },
   "POST /api/meeting": (b) => {
     const p = load(b.project);

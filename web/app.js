@@ -724,6 +724,7 @@ function renderChats(b = $("body")) {
     h += `<form class="sheet" id="sheet"><label for="ns-name">What should it work on?<input id="ns-name" placeholder="e.g. Fix the booking reminder" maxlength="40" autocomplete="off"></label>
       <label for="ns-track">${p ? "Track" : "Project · track"}<select id="ns-track">${scopeP().flatMap((pp) => pp.tracks.map((t) => `<option value="${pp.id}|${t.id}"${S.track === t.id ? " selected" : ""}>${p ? "" : esc(pp.name) + " · "}${esc(t.name)}</option>`)).join("")}</select></label>
       <label for="ns-dir">Folder<input id="ns-dir" value="${esc((p || P()[0])?.folder || "~")}"></label>
+      <label for="ns-eng">AI<select id="ns-eng"><option value="claude">Claude (Anthropic)</option><option value="openai">OpenAI (ChatGPT)</option></select></label>
       <div class="r"><button type="button" class="btn" id="ns-cancel">Cancel</button><button class="btn primary">Start session</button></div></form>`;
   }
   if (!panes.length && S.view === "today") h += `<div class="nochat">Press Chat on a card, or tick a few and press Chat about these: their chat opens here, next to your list.</div>`;
@@ -769,16 +770,23 @@ const MODEL_OPTS = [["", "Default"], ["fable", "Fable 5.2"], ["opus", "Opus 5.5"
 const EFFORT_OPTS = [["", "Default"], ["low", "Low"], ["medium", "Medium"], ["high", "High"], ["xhigh", "Extra high"], ["max", "Max"]];
 // One small pill on the chat's header ("Opus 1M · High"); a click opens the two short lists (27 Nov 2026: two menus
 // crowded out the chat's name when four chats were open).
-const modelPick = (sp, s) => { const m = MODEL_OPTS.find(([v]) => v === (s.model || ""))[1], e = EFFORT_OPTS.find(([v]) => v === (s.effort || ""))[1];
-  return `<button type="button" class="mpick" data-mpick="${esc(sp.id)}|${esc(s.id)}" title="Claude model and effort for this chat">${s.model || s.effort ? `${esc(m)} · ${esc(e)}` : "Model"}<span class="mcar">▾</span></button>`; };
+// OpenAI chats (2 Dec 2026): their own models, from Codex's list on this Mac.
+const OPENAI_OPTS = [["", "Default"], ["gpt-6.1-sol", "GPT-6.1 Sol"], ["gpt-6-astra", "GPT-6 Astra"], ["gpt-6-sol", "GPT-6 Sol"], ["gpt-6-luna", "GPT-6 Luna"], ["gpt-5.6-sol", "GPT-5.6 Sol"], ["gpt-5.6-terra", "GPT-5.6 Terra"], ["gpt-5.6-luna", "GPT-5.6 Luna"], ["gpt-5.5", "GPT-5.5"]];
+const OPENAI_EFF = EFFORT_OPTS.concat([["ultra", "Ultra"]]);
+const isOA = (s) => s.engine === "openai";
+const modelPick = (sp, s) => { const mo = isOA(s) ? OPENAI_OPTS : MODEL_OPTS, eo = isOA(s) ? OPENAI_EFF : EFFORT_OPTS;
+  const m = (mo.find(([v]) => v === (s.model || "")) || mo[0])[1], e = (eo.find(([v]) => v === (s.effort || "")) || eo[0])[1];
+  return `<button type="button" class="mpick${isOA(s) ? " oa" : ""}" data-mpick="${esc(sp.id)}|${esc(s.id)}" title="${isOA(s) ? "OpenAI" : "Claude"} model and effort for this chat">${s.model || s.effort ? `${esc(m)} · ${esc(e)}` : isOA(s) ? "OpenAI" : "Model"}<span class="mcar">▾</span></button>`; };
 function modelMenu(btn) {
   document.getElementById("mmenu")?.remove();
   const [pid, sid] = btn.dataset.mpick.split("|"), s = findS(sid)?.s; if (!s) return;
   const row = (k, opts, cur) => `<div class="mmh">${k === "model" ? "Model" : "Effort"}</div>` + opts.map(([v, l]) => `<button type="button" class="mmi${(cur || "") === v ? " on" : ""}" data-mset="${k}|${esc(v)}">${esc(l)}${v === "" ? '<small> (the Mac\'s own)</small>' : ""}</button>`).join("");
-  document.body.insertAdjacentHTML("beforeend", `<div class="mmenu glass" id="mmenu">${row("model", MODEL_OPTS, s.model)}${row("effort", EFFORT_OPTS, s.effort)}<p class="mmn">Applies from this chat's next message.</p></div>`);
+  const other = isOA(s) ? "claude" : "openai";
+  document.body.insertAdjacentHTML("beforeend", `<div class="mmenu glass" id="mmenu">${row("model", isOA(s) ? OPENAI_OPTS : MODEL_OPTS, s.model)}${row("effort", isOA(s) ? OPENAI_EFF : EFFORT_OPTS, s.effort)}<p class="mmn">Applies from this chat's next message.</p><button type="button" class="mmi mcont" data-mcont="${other}">Continue with ${other === "openai" ? "OpenAI" : "Claude"} ›</button><p class="mmn">Opens a new ${other === "openai" ? "OpenAI" : "Claude"} chat on this track, handed this chat's last messages and open cards.</p></div>`);
   const mm = document.getElementById("mmenu"), r = btn.getBoundingClientRect();
   mm.style.top = `${Math.round(r.bottom + 6)}px`; mm.style.left = `${Math.round(Math.max(8, Math.min(r.right - mm.offsetWidth, innerWidth - mm.offsetWidth - 8)))}px`;
-  mm.onclick = (e) => { const b = e.target.closest("[data-mset]"); if (!b) return; const [k, v] = b.dataset.mset.split("|"); op("session.set", pid, { id: sid, [k]: v }).then(() => { s[k] = v || undefined; mm.remove(); render(); }).catch(() => {}); };
+  mm.onclick = (e) => { const c = e.target.closest("[data-mcont]"); if (c) { mm.remove(); return api("/api/continue", { project: pid, session: sid, engine: c.dataset.mcont }).then(async (n) => { await refresh(); openPane(paneKey(), (n.result || n).id); toast("New chat started with the handover."); }).catch((er) => toast(er.message, true)); }
+    const b = e.target.closest("[data-mset]"); if (!b) return; const [k, v] = b.dataset.mset.split("|"); op("session.set", pid, { id: sid, [k]: v }).then(() => { s[k] = v || undefined; mm.remove(); render(); }).catch(() => {}); };
   setTimeout(() => document.addEventListener("click", function off(e) { if (!e.target.closest("#mmenu")) { mm.remove(); document.removeEventListener("click", off); } }), 0);
 }
 const qMulti = (q) => q.questions.length > 1 || q.questions.some((x) => x.multiSelect);
@@ -1285,7 +1293,7 @@ function wireChats(p, key) {
     sh.onsubmit = async (e) => {
       e.preventDefault(); const [pid, track] = pick.value.split("|");
       try {
-        const s = await api("/api/session", { project: pid, track, name: $("ns-name").value.trim() || "New session", cwd: $("ns-dir").value.trim() });
+        const s = await api("/api/session", { project: pid, track, name: $("ns-name").value.trim() || "New session", cwd: $("ns-dir").value.trim(), engine: $("ns-eng").value });
         S.sheet = false; await refresh(); openPane(key, s.id); $("say-" + s.id)?.focus();
       } catch (err) { toast(err.message, true); }
     };
