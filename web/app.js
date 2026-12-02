@@ -301,12 +301,12 @@ function renderRail() {
 }
 
 // Sales has its own tabs; every project and client gets a Numbers tab (Diogo, 2 Nov 2026).
-const PTABS = [["chats", "Chats"], ["roadmap", "Roadmap"], ["board", "Board"], ["numbers", "Numbers"], ["meetings", "Meetings"], ["files", "Files"]];
+const PTABS = [["chats", "Chats"], ["roadmap", "Roadmap"], ["board", "Board"], ["numbers", "Numbers"], ["meetings", "Meetings"], ["files", "Files"], ["conns", "Connections"]];
 const SALES_TABS = [["leads", "Leads"], ["outreach", "Outreach"], ["numbers", "Numbers"], ["files", "Files"]]; // no Chats (Diogo, 2 Nov 2026)
 function renderMain() {
   if (S.view === "today") return renderToday();
   const p = proj();
-  const tabs = p?.kind === "sales" ? SALES_TABS : p ? PTABS : PTABS.filter(([k]) => k !== "numbers");
+  const tabs = p?.kind === "sales" ? SALES_TABS : p ? PTABS : PTABS.filter(([k]) => k !== "numbers" && k !== "conns");
   if (!tabs.some(([k]) => k === S.tab)) S.tab = tabs[0][0];
   const unread = allSessions().some((x) => stateOf(x.s) === "waiting");
   let h = `<div class="top"><h1 title="${p ? esc(p.folder) : ""}">${p ? esc(p.name) : "All projects"}</h1>
@@ -321,7 +321,7 @@ function renderMain() {
   $("main").querySelectorAll("[data-tab]").forEach((b) => (b.onclick = () => { S.tab = b.dataset.tab; render(); }));
   if (p) $("briefbtn").onclick = () => openBrief(p);
   if (p && p.kind !== "sales") wireTracks(p); else if (p) { $("briefbtn").onclick = () => openBrief(p); }
-  ({ chats: renderChats, roadmap: renderRoadmap, board: renderBoard, meetings: renderMeetings, files: renderFiles, leads: renderLeads, outreach: renderOutreach, numbers: p?.kind === "sales" ? renderSalesNumbers : renderNumbers }[S.tab] || renderChats)();
+  ({ conns: renderConns, chats: renderChats, roadmap: renderRoadmap, board: renderBoard, meetings: renderMeetings, files: renderFiles, leads: renderLeads, outreach: renderOutreach, numbers: p?.kind === "sales" ? renderSalesNumbers : renderNumbers }[S.tab] || renderChats)();
 }
 
 function trackChip(p, t) {
@@ -1547,6 +1547,14 @@ function ncard(m) {
 }
 /* ---------- Numbers: a project's or client's figures, kept by its sessions (desk metric) ---------- */
 
+/* ---------- Connections: how a project connects to services, and where each secret is kept (never the value) ---------- */
+function renderConns() {
+  const p = proj(), b = $("body"), cs = [...(p.connections || [])].sort((a, c) => a.service.localeCompare(c.service));
+  const HOW = (h) => { const x = String(h || "").toLowerCase(); return x.includes("cli") ? "CLI login" : x.includes("mcp") ? "Connector" : x.includes("browser") || x.includes("chrome") ? "Browser" : x.includes("oauth") ? "Sign-in" : x.includes("key") || x.includes("token") ? "API key" : h || ""; };
+  b.innerHTML = `<p class="hint cnhint">How ${esc(p.name)} connects to each service, for every chat, Claude and OpenAI alike. Secrets stay where they are kept (the Mac's Keychain, a .env file, a CLI login): only their place is written here. Chats add and update these with <code>desk conn</code>.</p>`
+    + (cs.length ? `<div class="cngrid">${cs.map((c) => `<div class="card cn"><div class="cnh"><b>${esc(c.service)}</b>${c.how ? `<span class="pill">${esc(HOW(c.how))}</span>` : ""}</div>${c.account ? `<div class="cnr"><span>Account</span>${esc(c.account)}</div>` : ""}${c.where ? `<div class="cnr"><span>Kept</span>${esc(c.where)}${c.machine ? ` · on ${esc(c.machine)}'s Mac` : ""}</div>` : ""}${c.use ? `<div class="cnr"><span>Use</span>${esc(c.use)}</div>` : ""}${c.note ? `<div class="cnr"><span>Note</span>${esc(c.note)}</div>` : ""}<div class="meta">${c.checkedAt ? `<span class="pill ok">Checked ${esc(fmt(c.checkedAt))}</span>` : `<span class="pill">Not checked yet</span>`}<span class="cnid">${esc(c.id)}</span></div></div>`).join("")}</div>`
+      : `<div class="empty">No connections recorded yet. Ask a chat: "record how this project connects to its services".</div>`);
+}
 function renderNumbers() {
   const p = proj(), b = $("body"), ms = p.metrics || [];
   if (!ms.length) { b.innerHTML = `<div class="empty">No numbers yet. Ask in any chat, e.g. "track our monthly reach on the Numbers tab": Claude keeps them current from then on.</div>`; return; }

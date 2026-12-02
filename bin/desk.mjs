@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // `desk` — how Claude sessions keep Diogo's Desk current. Run `desk help`.
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { readFileSync, existsSync, openSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT, DESK_HOME, ME, HOME, expand, tilde, load, loadAll } from "../lib/store.mjs";
@@ -37,6 +37,16 @@ Promises (you stop existing between turns: nothing brings you back to a "later" 
   desk expect "<what>" --from <who> --by <time or YYYY-MM-DD> --said "<your words>"
                                               waiting on someone for something by a time (a reply, a file,
                                               a decision): the Desk wakes this chat then to check it came
+
+Connections (how this project connects to services: accounts, logins, API keys; where secrets are kept, never the values)
+  desk conns                                  list them (read this before searching for keys or logins)
+  desk conn add "<service>" --account "<who>" --how "<CLI login | API key | browser sign-in | MCP>" \
+                --where "<where it lives: Keychain item, .env file + variable, CLI>" --use "<how a chat uses it>"
+                [--secret keychain:<item> | env:<file>:<VAR>] [--env <VAR it is passed as>] [--note TEXT]
+  desk conn set <id> [same fields] [--checked]   --checked: it worked just now
+  desk conn remove <id>
+  desk secret run <id> -- <command …>          runs the command with the secret in its environment, never printed
+                                              (as the variable --env names, or $DESK_SECRET)
 
 Roadmap (milestone status: done, now, next)
   desk milestone add "<title>" [--track T] [--status S] [--due YYYY-MM-DD] [--note TEXT]
@@ -351,6 +361,25 @@ try {
     const ask = { id: Math.random().toString(36).slice(2, 10), title: title.slice(0, 80), why: String(flags.why || "").slice(0, 400), cmd: flags.run || "", url: flags.open || "", at: new Date().toISOString() };
     run("session.set", pid, { id: s.id, asks: [...(s.asks || []).filter((x) => x.title !== ask.title), ask] });
     say(`The Desk shows "${ask.title}" as a button for ${ME}. When it's done, this session gets a message and carries on; end your reply now and don't ask ${ME} to type anything.`);
+  } else if (cmd === "conns" || cmd === "conn") {
+    const pid = project(), f = strip({ service: a1 === "add" ? a2 : flags.service, account: flags.account, how: flags.how, where: flags.where, use: flags.use, note: flags.note, secret: flags.secret, envVar: flags.env, machine: flags.secret ? (flags.machine || ME) : flags.machine, checked: flags.checked === "true" || undefined });
+    if (cmd === "conns" || !a1 || a1 === "list") { const cs = load(pid).connections || []; if (!cs.length) say("No connections recorded yet. Add one with desk conn add."); for (const c of cs) say(`[${c.id}] ${c.service}${c.account ? " · " + c.account : ""}${c.how ? " · " + c.how : ""}\n      where: ${c.where || "?"}${c.secret ? `  (desk secret run ${c.id} -- …, on ${c.machine || ME}'s Mac)` : ""}${c.use ? "\n      use: " + c.use : ""}${c.note ? "\n      note: " + c.note : ""}${c.checkedAt ? `\n      last checked ${c.checkedAt.slice(0, 10)}` : ""}`); }
+    else if (a1 === "add") { const c = run("conn.add", pid, f); say(`Added [${c.id}] ${c.service}.`); }
+    else if (a1 === "set") { const c = run("conn.set", owner("connections", a2), { ...f, id: a2 }); say(`[${c.id}] ${c.service}: saved.`); }
+    else if (a1 === "remove") { run("conn.remove", owner("connections", a2), { id: a2 }); say("Removed."); }
+    else fail("Try: desk conns · desk conn add \"<service>\" --account … --how … --where … · desk conn set <id> … · desk help");
+  } else if (cmd === "secret") {
+    // The secret goes straight into the command's environment: the chat never sees or prints it.
+    const raw = process.argv.slice(2), dd = raw.indexOf("--"), id = raw[2], c = id && (load(owner("connections", id)).connections || []).find((x) => x.id === id);
+    if (raw[1] !== "run" || !c || dd < 0 || dd === raw.length - 1) fail("Try: desk secret run <connection id> -- <command …>   (desk conns lists the ids)");
+    if (!c.secret) fail(`[${c.id}] ${c.service} has no secret recorded (it's a ${c.how || "login"}): use it as its note says.`);
+    if (c.machine && c.machine !== ME) fail(`That secret is kept on ${c.machine}'s Mac, not this one.`);
+    let val = "", name = c.envVar;
+    if (c.secret.startsWith("keychain:")) { try { val = execFileSync("security", ["find-generic-password", "-s", c.secret.slice(9), "-w"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { fail(`The Keychain item "${c.secret.slice(9)}" isn't there.`); } }
+    else { const [, file, v] = c.secret.match(/^env:(.+):([A-Za-z_][A-Za-z0-9_]*)$/); name ||= v; try { const l = readFileSync(expand(file), "utf8").split("\n").find((x) => new RegExp(`^\\s*(export\\s+)?${v}\\s*=`).test(x)); val = l ? l.split("=").slice(1).join("=").trim().replace(/^["']|["']$/g, "") : ""; } catch {} if (!val) fail(`${v} isn't in ${file}.`); }
+    name ||= "DESK_SECRET"; // a Keychain secret with no --env: the command reads $DESK_SECRET
+    const r = spawnSync(raw[dd + 1], raw.slice(dd + 2), { stdio: "inherit", env: { ...process.env, [name]: val } });
+    process.exit(r.status ?? 1);
   } else if (cmd === "metric" || cmd === "metrics") {
     const pid = project();
     if (cmd === "metrics" || !a1) { const p = load(pid); for (const m of p.metrics || []) say(`  ${m.key.padEnd(22)} ${String(m.value).padEnd(10)} ${m.label}${m.target ? ` (target ${m.target})` : ""}${m.note ? ` · ${m.note}` : ""}`); if (!(p.metrics || []).length) say("No numbers yet."); }
