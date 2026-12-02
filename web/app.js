@@ -771,7 +771,7 @@ const EFFORT_OPTS = [["", "Default"], ["low", "Low"], ["medium", "Medium"], ["hi
 // One small pill on the chat's header ("Opus 1M · High"); a click opens the two short lists (27 Nov 2026: two menus
 // crowded out the chat's name when four chats were open).
 // OpenAI chats (2 Dec 2026): their own models, from Codex's list on this Mac.
-const OPENAI_OPTS = [["", "Default"], ["gpt-6.1-sol", "GPT-6.1 Sol"], ["gpt-6-astra", "GPT-6 Astra"], ["gpt-6-sol", "GPT-6 Sol"], ["gpt-6-luna", "GPT-6 Luna"], ["gpt-5.6-sol", "GPT-5.6 Sol"], ["gpt-5.6-terra", "GPT-5.6 Terra"], ["gpt-5.6-luna", "GPT-5.6 Luna"], ["gpt-5.5", "GPT-5.5"]];
+const OPENAI_OPTS = [["", "Default (6.2 Astra · medium)"], ["gpt-6.2-astra", "GPT-6.2 Astra"], ["gpt-6.2-sol", "GPT-6.2 Sol"], ["gpt-6.1-terra", "GPT-6.1 Terra"], ["gpt-6.1-sol", "GPT-6.1 Sol"], ["gpt-6-astra", "GPT-6 Astra"], ["gpt-6-sol", "GPT-6 Sol"], ["gpt-6-luna", "GPT-6 Luna"], ["gpt-5.6-sol", "GPT-5.6 Sol"], ["gpt-5.6-terra", "GPT-5.6 Terra"], ["gpt-5.6-luna", "GPT-5.6 Luna"], ["gpt-5.5", "GPT-5.5"]];
 const OPENAI_EFF = EFFORT_OPTS.concat([["ultra", "Ultra"]]);
 const isOA = (s) => s.engine === "openai";
 const modelPick = (sp, s) => { const mo = isOA(s) ? OPENAI_OPTS : MODEL_OPTS, eo = isOA(s) ? OPENAI_EFF : EFFORT_OPTS;
