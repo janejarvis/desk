@@ -2,6 +2,7 @@
 // Diogo's Desk — a local app for every project: chats with Claude sessions, roadmaps, the board and
 // meeting transcripts. 127.0.0.1 only. Data: data/projects/*.json (see lib/store.mjs).
 import http from "node:http";
+import https from "node:https";
 import { readFileSync, existsSync, mkdirSync, writeFileSync, watch, statSync, unlinkSync, createWriteStream, createReadStream, readdirSync, rmSync } from "node:fs";
 import { execFileSync, execFile, spawn } from "node:child_process";
 import { tmpdir, homedir } from "node:os";
@@ -681,22 +682,21 @@ function readMeeting(pid, mid, who) {
   sendTo(pid, s.id, readMeetingPrompt(p, m));
 }
 
-// The Desk from Diogo's own laptop (6 Dec 2026, "Desk as a PWA on my MacBook Pro… I access this computer for the
-// subscriptions"): `tailscale serve --https=4848` on this Mac, tailnet only (never Funnel). Tailscale's proxy
-// adds who is asking; a request is let in only from a device listed in data/remote.json (its tailnet address and
-// the login it's signed in with), never through Funnel. João's PC shares the same Tailscale login, so the device
-// address is what tells them apart. Everything else stays local only.
-const REMOTE = join(DATA, "..", "remote.json");
+// The Desk from Diogo's own laptop (6 Dec 2026, "Desk as a PWA on my MacBook… I access this computer for the
+// subscriptions"). A second, HTTPS listener on this Mac's Tailscale address only (tailnet, never Funnel), with the
+// certificate Tailscale issues for its name (data/ts.crt, renewed weekly). It sees each device's own tailnet address,
+// and lets in only the devices listed in data/remote.json: João's PC shares the same Tailscale login, so the address
+// is what tells them apart (Tailscale serve's proxy doesn't pass it on). Local requests are unchanged.
+const REMOTE = join(DATA, "..", "remote.json"), TS_CRT = join(DATA, "..", "ts.crt"), TS_KEY = join(DATA, "..", "ts.key");
+const remoteCfg = () => { try { return JSON.parse(readFileSync(REMOTE, "utf8")); } catch { return null; } };
 const remoteOk = (req) => {
-  let cfg; try { cfg = JSON.parse(readFileSync(REMOTE, "utf8")); } catch { return false; }
-  const host = String(req.headers.host || "").replace(/:\d+$/, ""), login = String(req.headers["tailscale-user-login"] || "").toLowerCase();
-  const ip = String(req.headers["x-forwarded-for"] || "").split(",")[0].trim(), local = /^(127\.0\.0\.1|::1|::ffff:127\.0\.0\.1)$/.test(req.socket.remoteAddress || "");
-  if (!local || req.headers["tailscale-funnel-request"] || host !== cfg.host) return false;
-  return (cfg.devices || []).some((d) => d.ip === ip && (!d.login || d.login.toLowerCase() === login));
+  const cfg = remoteCfg(); if (!req.socket.encrypted || !cfg) return false;
+  const ip = String(req.socket.remoteAddress || "").replace(/^::ffff:/, ""), host = String(req.headers.host || "").replace(/:\d+$/, "");
+  return host === cfg.host && (cfg.devices || []).some((d) => d.ip === ip);
 };
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://localhost");
-  if (req.headers.host && !/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.host) && !remoteOk(req)) { console.log(new Date().toISOString(), "remote refused:", req.headers.host, req.headers["tailscale-user-login"] || "-", req.headers["x-forwarded-for"] || "-", req.headers["tailscale-funnel-request"] ? "funnel" : ""); return json(res, 403, { error: "Local only." }); }
+  if (req.headers.host && !/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.host) && !remoteOk(req)) { if (req.socket.encrypted) console.log(new Date().toISOString(), "remote refused:", req.headers.host, req.socket.remoteAddress); return json(res, 403, { error: "Local only." }); }
   try {
     if (url.pathname === "/api/events") {
       res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive" });
@@ -739,6 +739,14 @@ const server = http.createServer(async (req, res) => {
 for (const p of loadAll()) if (p.tracks.some((t) => !p.sessions.some((s) => s.track === t.id))) try { update(p.id, (x) => ensureChats(x)); } catch {}
 // Sales and the clients: synced with the other person's Desk every minute (lib/sync.mjs).
 sync.start(() => { msgCache.clear(); broadcast({ type: "state" }); broadcast({ type: "leads" }); });
+// The laptop listener: started when data/remote.json and the certificate are there, on the Tailscale address.
+function startRemote() {
+  const cfg = remoteCfg(); if (!cfg?.ip || !existsSync(TS_CRT) || !existsSync(TS_KEY)) return;
+  const tls = https.createServer({ cert: readFileSync(TS_CRT), key: readFileSync(TS_KEY) }, (req, res) => server.emit("request", req, res));
+  tls.on("error", (e) => console.log("laptop listener:", e.message));
+  tls.listen(cfg.port || 4849, cfg.ip, () => console.log(`Desk for listed devices on https://${cfg.host}:${cfg.port || 4849} (tailnet only)`));
+}
+if (MAC && process.env.DESK_REMOTE !== "off") { startRemote(); setInterval(() => execFile("tailscale", ["cert", "--cert-file", TS_CRT, "--key-file", TS_KEY, remoteCfg()?.host || ""], () => {}), 7 * 864e5).unref?.(); }
 server.listen(PORT, "127.0.0.1", () => {
   // Replies that were running when the server last stopped carry on: pick them up again.
   const n = runner.resume((m) => { if (m.sid) streaming.set(m.sid, ""); return handler(m.project, m.sid, false); });
