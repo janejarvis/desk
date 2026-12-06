@@ -681,9 +681,22 @@ function readMeeting(pid, mid, who) {
   sendTo(pid, s.id, readMeetingPrompt(p, m));
 }
 
+// The Desk from Diogo's own laptop (6 Dec 2026, "Desk as a PWA on my MacBook Pro… I access this computer for the
+// subscriptions"): `tailscale serve --https=4848` on this Mac, tailnet only (never Funnel). Tailscale's proxy
+// adds who is asking; a request is let in only from a device listed in data/remote.json (its tailnet address and
+// the login it's signed in with), never through Funnel. João's PC shares the same Tailscale login, so the device
+// address is what tells them apart. Everything else stays local only.
+const REMOTE = join(DATA, "..", "remote.json");
+const remoteOk = (req) => {
+  let cfg; try { cfg = JSON.parse(readFileSync(REMOTE, "utf8")); } catch { return false; }
+  const host = String(req.headers.host || "").replace(/:\d+$/, ""), login = String(req.headers["tailscale-user-login"] || "").toLowerCase();
+  const ip = String(req.headers["x-forwarded-for"] || "").split(",")[0].trim(), local = /^(127\.0\.0\.1|::1|::ffff:127\.0\.0\.1)$/.test(req.socket.remoteAddress || "");
+  if (!local || req.headers["tailscale-funnel-request"] || host !== cfg.host) return false;
+  return (cfg.devices || []).some((d) => d.ip === ip && (!d.login || d.login.toLowerCase() === login));
+};
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://localhost");
-  if (req.headers.host && !/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.host)) return json(res, 403, { error: "Local only." });
+  if (req.headers.host && !/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.host) && !remoteOk(req)) { console.log(new Date().toISOString(), "remote refused:", req.headers.host, req.headers["tailscale-user-login"] || "-", req.headers["x-forwarded-for"] || "-", req.headers["tailscale-funnel-request"] ? "funnel" : ""); return json(res, 403, { error: "Local only." }); }
   try {
     if (url.pathname === "/api/events") {
       res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive" });
