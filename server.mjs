@@ -742,7 +742,8 @@ sync.start(() => { msgCache.clear(); broadcast({ type: "state" }); broadcast({ t
 // The laptop listener: started when data/remote.json and the certificate are there, on the Tailscale address.
 function startRemote() {
   const cfg = remoteCfg(); if (!cfg?.ip || !existsSync(TS_CRT) || !existsSync(TS_KEY)) return;
-  const tls = https.createServer({ cert: readFileSync(TS_CRT), key: readFileSync(TS_KEY) }, (req, res) => server.emit("request", req, res));
+  const tls = https.createServer({ cert: readFileSync(TS_CRT), key: readFileSync(TS_KEY) }, (req, res) => { res.on("finish", () => { if (!/^\/api\/(events|state)/.test(req.url)) console.log(new Date().toISOString(), "laptop:", req.socket.remoteAddress, req.method, req.url.slice(0, 80), res.statusCode); }); server.emit("request", req, res); });
+  tls.on("tlsClientError", (e, sock) => console.log(new Date().toISOString(), "laptop TLS error:", sock?.remoteAddress, e.code || e.message));
   tls.on("error", (e) => console.log("laptop listener:", e.message));
   tls.listen(cfg.port || 4849, cfg.ip, () => console.log(`Desk for listed devices on https://${cfg.host}:${cfg.port || 4849} (tailnet only)`));
 }
