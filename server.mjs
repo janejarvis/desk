@@ -3,6 +3,7 @@
 // meeting transcripts. 127.0.0.1 only. Data: data/projects/*.json (see lib/store.mjs).
 import http from "node:http";
 import https from "node:https";
+import net from "node:net";
 import { readFileSync, existsSync, mkdirSync, writeFileSync, watch, statSync, unlinkSync, createWriteStream, createReadStream, readdirSync, rmSync } from "node:fs";
 import { execFileSync, execFile, spawn } from "node:child_process";
 import { tmpdir, homedir } from "node:os";
@@ -745,7 +746,14 @@ function startRemote() {
   const tls = https.createServer({ cert: readFileSync(TS_CRT), key: readFileSync(TS_KEY) }, (req, res) => { res.on("finish", () => { if (!/^\/api\/(events|state)/.test(req.url)) console.log(new Date().toISOString(), "laptop:", req.socket.remoteAddress, req.method, req.url.slice(0, 80), res.statusCode); }); server.emit("request", req, res); });
   tls.on("tlsClientError", (e, sock) => console.log(new Date().toISOString(), "laptop TLS error:", sock?.remoteAddress, e.code || e.message));
   tls.on("error", (e) => console.log("laptop listener:", e.message));
-  tls.listen(cfg.port || 4849, cfg.ip, () => console.log(`Desk for listed devices on https://${cfg.host}:${cfg.port || 4849} (tailnet only)`));
+  // A plain http:// visit on the same port (Chrome typed without https: 7 Dec 2026, "page isn't working") is sent
+  // on to the https:// address; a TLS handshake goes to the HTTPS listener.
+  const port = cfg.port || 4849;
+  const door = net.createServer((sock) => sock.once("data", (b) => { sock.pause(); sock.unshift(b);
+    if (b[0] === 0x16) { tls.emit("connection", sock); process.nextTick(() => sock.resume()); return; }
+    sock.end(`HTTP/1.1 301 Moved Permanently\r\nLocation: https://${cfg.host}:${port}/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`); }));
+  door.on("error", (e) => console.log("laptop listener:", e.message));
+  door.listen(port, cfg.ip, () => console.log(`Desk for listed devices on https://${cfg.host}:${port} (tailnet only)`));
 }
 if (MAC && process.env.DESK_REMOTE !== "off") { startRemote(); setInterval(() => execFile("tailscale", ["cert", "--cert-file", TS_CRT, "--key-file", TS_KEY, remoteCfg()?.host || ""], () => {}), 7 * 864e5).unref?.(); }
 server.listen(PORT, "127.0.0.1", () => {
