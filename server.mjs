@@ -298,6 +298,16 @@ if (MAC && process.env.DESK_KEEP_LOGIN !== "off") setInterval(() => runner.keepL
 if (process.env.DESK_MORNING !== "off") setInterval(() => { const n = new Date(); if (n.getHours() >= 8 && readMorning()?.date !== morningMod.today()) morningRun(); }, 60e3).unref?.();
 
 const autoGo = new Map(); // session -> automatic "carry on" messages sent in a row
+let oaModels = { at: 0, list: [] };
+function openaiModels() {
+  if (Date.now() - oaModels.at < 3600e3 && oaModels.list.length) return oaModels;
+  try {
+    const d = JSON.parse(execFileSync("codex", ["debug", "models"], { encoding: "utf8", env: { ...process.env, CODEX_HOME: join(HOME_DIR, ".desk-codex") }, timeout: 20000, stdio: ["ignore", "pipe", "ignore"] }));
+    const ms = (Array.isArray(d) ? d : d.models || []).filter((m) => m.visibility === "list");
+    oaModels = { at: Date.now(), list: ms.map((m) => ({ id: m.slug, name: String(m.display_name || m.slug).replace(/^GPT-/, "GPT-").replace(/-(Sol|Astra|Luna|Terra)$/, " $1"), efforts: (m.supported_reasoning_levels || []).map((e) => (typeof e === "string" ? e : e.effort)) })) };
+  } catch {}
+  return oaModels;
+}
 function sendTo(pid, sid, text, { auto = false } = {}) {
   if (!auto) autoGo.delete(sid);
   const p = load(pid);
@@ -620,6 +630,8 @@ const routes = {
   "POST /api/askinput": (b) => askInput(b.run, b.text),
   "POST /api/askcancel": (b) => askCancel(b.run),
   "POST /api/addask": (b) => (addAsk(b.project, b.session, b), { ok: true }),
+  // The OpenAI models this Mac's Codex offers, read from Codex itself so the menu is never behind (12 Dec 2026).
+  "GET /api/openai-models": () => openaiModels(),
   "POST /api/stop": (b) => ({ stopped: runner.stop(b.session) }),
   // Continue a chat on the other AI (2 Dec 2026): the two can't read each other's conversations, so a new chat on the
   // same track and folder starts with a handover: the last messages, this chat's open cards and the brief.
