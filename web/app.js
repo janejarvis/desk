@@ -89,7 +89,12 @@ function toast(msg, err) { const t = $("toast"); t.textContent = msg; t.classNam
 let D = { projects: [] };
 const S = { fkind: "all", attach: {}, agents: {}, agentsAt: {}, helpersOpen: {}, view: "all", track: "all", tab: "chats", filter: "all", allDone: false, panes: {}, focus: {}, listOpen: false, sheet: false, meet: {}, meetMode: "paste", msForm: null, pendingDel: null, msgs: {}, stream: {}, seen: {}, why: null };
 try { const v = JSON.parse(localStorage.getItem("desk-ui") || "null"); if (v) Object.assign(S, { view: v.view || "all", track: v.track || "all", tab: v.tab || "chats", listOpen: !!v.listOpen, panes: v.panes || {} }); } catch {}
-const save = () => { try { localStorage.setItem("desk-ui", JSON.stringify({ view: S.view, track: S.track, tab: S.tab, listOpen: S.listOpen, panes: S.panes })); } catch {} };
+// Each Desk window remembers its own selected chat, including after a page update.
+try { S.focus = JSON.parse(sessionStorage.getItem("desk-pane-focus") || "{}") || {}; } catch {}
+function rememberPaneFocus() {
+  try { sessionStorage.setItem("desk-pane-focus", JSON.stringify(S.focus)); } catch {}
+}
+const save = () => { rememberPaneFocus(); try { localStorage.setItem("desk-ui", JSON.stringify({ view: S.view, track: S.track, tab: S.tab, listOpen: S.listOpen, panes: S.panes })); } catch {} };
 
 const P = () => D.projects;
 const proj = () => P().find((p) => p.id === S.view);
@@ -253,7 +258,7 @@ function render() {
     m.scrollTop += el.getBoundingClientRect().top - m.getBoundingClientRect().top - v.off;
   });
   if (bodyScroll && $("body")) $("body").scrollTop = bodyScroll;
-  if (fid && $(fid)) { const el = $(fid); el.focus({ preventScroll: true }); if (sel) try { el.setSelectionRange(...sel); } catch {} }
+  if (fid && $(fid)) { const el = $(fid); const pane = el.closest("[data-pane]"); if (pane && pane.dataset.pane !== S.focus[paneKey()]) return; el.focus({ preventScroll: true }); if (sel) try { el.setSelectionRange(...sel); } catch {} }
 }
 
 const kindOf = (p) => p.kind || "project";
@@ -649,7 +654,7 @@ function defaultPanes() {
 }
 function openPane(key, id) {
   const ps = (S.panes[key] ||= defaultPanes());
-  if (!ps.includes(id)) { if (ps.length >= 4) { const i = ps.indexOf(S.focus[key]); ps[i < 0 ? ps.length - 1 : i] = id; } else ps.push(id); }
+  if (!ps.includes(id)) { if (ps.length >= (S.view === "today" ? 12 : 4)) { const i = ps.indexOf(S.focus[key]); ps[i < 0 ? ps.length - 1 : i] = id; } else ps.push(id); }
   S.focus[key] = id;
   if (S.tab !== "chats") S.tab = "chats";
   render();
@@ -729,12 +734,44 @@ function renderChats(b = $("body")) {
   }
   if (!panes.length && S.view === "today") h += `<div class="nochat">Press Chat on a card, or tick a few and press Chat about these: their chat opens here, next to your list.</div>`;
   else if (!panes.length) h += `<div class="nochat">${list.length ? "Pick sessions from the list to open them side by side." : "No sessions here yet.<br>Start one to work on something in parallel."}</div>`;
-  else h += `<div class="panes">${panes.map((id) => paneHTML(findS(id), key)).join("")}</div>`;
+  else h += `<div class="panes${S.view === "today" ? " pgrid" : ""}">${panes.map((id) => paneHTML(findS(id), key)).join("")}</div>`;
+  if (S.view === "today") h = h.replace('<div class="panewrap">', `<div class="panewrap">${gridPicker(panes)}`);
   b.innerHTML = h + `</div></div>`;
   b.querySelector(".chatwrap")._sig = sig; const sl0 = b.querySelector(".slist"); if (sl0) sl0._html = listH;
   b.querySelectorAll("[data-pane]").forEach((x) => { const pp = S.paneParts?.[x.dataset.pane]; if (pp) Object.assign(x, { _head: pp.head, _mh: pp.mh, _tail: pp.tail }); });
   wireChats(p, key);
   for (const id of panes) { const x = findS(id); if (x) { ensureMsgs(x.s, x.p); markSeen(x); loadAgents(x); } }
+}
+// Today's grid (23 Dec 2026, Diogo: "open any track of any project on the right… drag and drop them, resize any
+// window to any width or height… clearly labelled with the track and the project"). Sizes are remembered per chat.
+const GRID_SIZE = (() => { try { return JSON.parse(localStorage.getItem("grid-size") || "{}"); } catch { return {}; } })();
+const gridSave = () => { try { localStorage.setItem("grid-size", JSON.stringify(GRID_SIZE)); } catch {} };
+function gridPicker(open) {
+  const opts = P().filter((pp) => pp.sessions.some((s) => s.mine !== false)).map((pp) => `<optgroup label="${esc(pp.name)}">${pp.tracks.flatMap((t) => pp.sessions.filter((s) => s.track === t.id && s.mine !== false).map((s) => `<option value="${esc(s.id)}"${open.includes(s.id) ? " disabled" : ""}>${esc(t.name)} · ${esc(s.name)}</option>`)).join("")}</optgroup>`).join("");
+  return `<div class="gbar"><select id="gopen" aria-label="Open a chat"><option value="">+ Open a chat from any project…</option>${opts}</select><span class="hint">Drag a window by its label to move it; drag its bottom-right corner to resize.</span></div>`;
+}
+function wireGrid(key) {
+  const sel = $("gopen"); if (sel) sel.onchange = () => { if (sel.value) openPane(key, sel.value); };
+  const g = document.querySelector(".panes.pgrid"); if (!g) return;
+  // Resize: drag the handle in a window's bottom-right corner; the size is kept for that chat.
+  g.querySelectorAll("[data-gres]").forEach((h) => { h.onpointerdown = (e) => {
+    e.preventDefault(); const c = h.closest(".pane-c"), r = c.getBoundingClientRect(), x0 = e.clientX, y0 = e.clientY, gw = g.clientWidth - 4;
+    document.body.classList.add("gresizing");
+    const move = (m) => { c.style.width = Math.max(300, Math.min(gw, r.width + m.clientX - x0)) + "px"; c.style.height = Math.max(260, r.height + m.clientY - y0) + "px"; };
+    const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); document.body.classList.remove("gresizing"); const q = c.getBoundingClientRect(); GRID_SIZE[c.dataset.pane] = { w: Math.round(q.width), h: Math.round(q.height) }; gridSave(); };
+    window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
+  }; });
+  // Move: drag a window's label onto another window; it takes that place.
+  g.querySelectorAll("[data-gdrag]").forEach((t) => { t.ondragstart = (e) => { S.gdrag = t.dataset.gdrag; e.dataTransfer.setData("text/pane", t.dataset.gdrag); e.dataTransfer.effectAllowed = "move"; t.closest(".pane-c").classList.add("gdragging"); }; t.ondragend = () => (S.gdrag = null, g.querySelectorAll(".gdragging,.gover").forEach((x) => x.classList.remove("gdragging", "gover"))); });
+  g.querySelectorAll(".pane-c").forEach((c) => {
+    // A window also takes dropped files (attachments): those handlers still run for anything that isn't a window.
+    if (c.ondragover?._grid) return; // already wrapped since the last redraw set the file handlers
+    const fOver = c.ondragover, fLeave = c.ondragleave, fDrop = c.ondrop;
+    c.ondragover = (e) => { if (S.gdrag) { e.preventDefault(); c.classList.add("gover"); } else fOver?.(e); };
+    c.ondragleave = (e) => { c.classList.remove("gover"); fLeave?.(e); };
+    c.ondrop = (e) => { if (!S.gdrag) return fDrop?.(e); const from = S.gdrag, to = c.dataset.pane; S.gdrag = null; c.classList.remove("gover"); e.preventDefault(); if (from === to) return; const ps = S.panes[key], i = ps.indexOf(from), j = ps.indexOf(to); if (i < 0 || j < 0) return; ps.splice(i, 1); ps.splice(j, 0, from); render(); };
+    c.ondragover._grid = true;
+  });
 }
 function paneHTML({ p: sp, s }, key) {
   const label = `${sp.name} · ${trName(sp, s.track)}`; // shown on hover only: the pane header is just the session's name
@@ -751,7 +788,9 @@ function paneHTML({ p: sp, s }, key) {
   // Kept so a redraw can add just the new messages and swap just the cards after them (renderChats).
   (S.paneParts ||= {})[s.id] = { mh, tail: body, head: JSON.stringify([s.name, s.cwd, s.mine, D.voice, s.model, s.effort]) };
   body = mh + `<div class="mtail">${body}</div>`;
-  return `<section class="pane-c${S.focus[key] === s.id && S.panes[key].length > 1 ? " focus" : ""}${st === "waiting" ? " unread" : ""}" data-pane="${s.id}">
+  const grid = S.view === "today", sz = grid ? (GRID_SIZE[s.id] || {}) : null;
+  return `<section class="pane-c${S.focus[key] === s.id && S.panes[key].length > 1 ? " focus" : ""}${st === "waiting" ? " unread" : ""}" data-pane="${s.id}"${grid ? ` style="width:${sz.w ? sz.w + "px" : "calc(50% - 6px)"};height:${sz.h ? sz.h + "px" : "560px"}"` : ""}>
+   ${grid ? `<div class="gtag" draggable="true" data-gdrag="${esc(s.id)}" title="Drag to move this window"><span class="sw" style="background:${sp.color}"></span><b>${esc(sp.name)}</b><span>·</span>${esc(trName(sp, s.track))}<span class="gmove">⠿</span></div><div class="gres" data-gres="${esc(s.id)}" title="Drag to resize"></div>` : ""}
    <div class="convhead"><div class="l"><span class="sw" style="background:${sp.color}" title="${esc(label)}"></span>
      <input class="sname" data-rn="${s.id}" data-p="${sp.id}" id="sn-${s.id}" value="${esc(s.name)}" aria-label="Session name" maxlength="40" title="${esc(s.cwd)}"></div>
      <div class="hr">${s.mine !== false ? modelPick(sp, s) : ""}<span class="state ${st}">${s.question ? "Asks you" : st === "working" ? "Working" : st === "waiting" ? "New reply" : "Idle"}</span><button class="x" data-close="${s.id}" aria-label="Close this pane" title="Close pane">×</button></div></div>
@@ -1272,12 +1311,12 @@ function markSeen({ p, s }) {
 window.addEventListener("focus", () => { if (S.tab === "chats") for (const id of S.panes[paneKey()] || []) { const x = findS(id); if (x) markSeen(x); } });
 
 function wireChats(p, key) {
+  setTimeout(() => { if (S.view === "today") wireGrid(key); }, 0); // after the file drop handlers below, which it wraps
   const b = $("body");
   $("togglelist").onclick = () => { S.listOpen = !S.listOpen; render(); };
   $("newsess").onclick = () => { S.sheet = !S.sheet; render(); $("ns-name")?.focus(); };
   b.querySelectorAll("[data-s]").forEach((x) => (x.onclick = () => { openPane(key, x.dataset.s); $("say-" + x.dataset.s)?.focus(); }));
   b.querySelectorAll("[data-close]").forEach((x) => (x.onclick = () => { S.panes[key] = S.panes[key].filter((id) => id !== x.dataset.close); render(); }));
-  b.querySelectorAll("[data-pane]").forEach((x) => (x.onfocusin = () => { if (S.focus[key] !== x.dataset.pane) { S.focus[key] = x.dataset.pane; b.querySelectorAll(".pane-c").forEach((y) => y.classList.toggle("focus", y === x && S.panes[key].length > 1)); } }));
   wireHelpers(b);
   b.querySelectorAll("[data-runit]").forEach((x) => (x.onclick = () => { const [sid, i] = x.dataset.runit.split("|"); const d = findS(sid)?.s.denied?.[+i]; const ta = $("say-" + sid); if (d && ta) { ta.value = "! " + d.command; ta.dispatchEvent(new Event("input")); ta.focus(); } }));
   b.querySelectorAll("[data-qopt]").forEach((x) => (x.onclick = () => pickAnswer(x.dataset.qopt)));
